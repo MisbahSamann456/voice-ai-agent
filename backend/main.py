@@ -4,6 +4,7 @@ from pydantic import BaseModel
 import uuid
 import sys
 import os
+import base64
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -75,7 +76,37 @@ def chat(req: TextRequest):
             finally:
                 db.close()
     elif intent.get("intent") == "cancel":
-        response_text = "To cancel an appointment, please provide your appointment ID or name."
+        patient_name = intent.get("patient_name")
+        if patient_name:
+            # Look up appointments for this patient
+            db = SessionLocal()
+            try:
+                appointments = db.query(Appointment).filter_by(
+                    patient_name=patient_name, 
+                    status="scheduled"
+                ).all()
+                
+                if not appointments:
+                    response_text = f"I couldn't find any scheduled appointments for {patient_name}. Please check your name or contact the clinic."
+                elif len(appointments) == 1:
+                    # Cancel the single appointment
+                    appt = appointments[0]
+                    appt.status = "cancelled"
+                    db.commit()
+                    response_text = f"✓ Appointment cancelled successfully!\nPatient: {appt.patient_name}\nDoctor: {appt.doctor_name}\nDate: {appt.appointment_date}\nTime: {appt.appointment_time}"
+                else:
+                    # Multiple appointments - show them and ask to specify
+                    response_text = f"I found {len(appointments)} scheduled appointments for {patient_name}:\n\n"
+                    for i, appt in enumerate(appointments, 1):
+                        response_text += f"{i}. {appt.doctor_name} - {appt.appointment_date} at {appt.appointment_time}\n"
+                    response_text += f"\nPlease specify which appointment to cancel (e.g., 'cancel my appointment with {appointments[0].doctor_name}')"
+            except Exception as e:
+                response_text = "Sorry, I encountered an error while checking your appointments. Please try again."
+                print(f"Database Error: {str(e)}")
+            finally:
+                db.close()
+        else:
+            response_text = "To cancel an appointment, please provide your name so I can look up your appointments."
     elif intent.get("intent") == "check":
         patient_name = intent.get("patient_name")
         if patient_name:
@@ -89,11 +120,17 @@ def chat(req: TextRequest):
     audio_file = f"response_{session_id}.mp3"
     speak_sync(response_text, lang, audio_file)
 
+    # Read audio file and encode as base64
+    audio_data = None
+    if os.path.exists(audio_file):
+        with open(audio_file, 'rb') as f:
+            audio_data = base64.b64encode(f.read()).decode('utf-8')
+
     return {
         "session_id": session_id,
         "intent": intent,
         "response": response_text,
-        "audio_file": audio_file,
+        "audio_url": audio_data,
         "language": lang
     }
 
@@ -113,3 +150,4 @@ async def websocket_endpoint(websocket: WebSocket):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
+
