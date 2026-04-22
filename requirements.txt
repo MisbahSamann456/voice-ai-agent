@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+websockets
+python-dotenv
+groq
+edge-tts
+langdetect
+sqlalchemy
+aiosqlite
